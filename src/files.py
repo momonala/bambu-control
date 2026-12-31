@@ -4,10 +4,13 @@ import ftplib
 import io
 import ssl
 from contextlib import contextmanager
+from typing import NamedTuple
 
 from src import env
 from src.commands import print_message
+from src.job import NotSliced
 from src.job import SlicedJob
+from src.job import read_job
 from src.job import read_render
 
 FTPS_PORT = 990
@@ -60,17 +63,27 @@ def download(name: str) -> bytes:
     return content.getvalue()
 
 
-_renders: dict[tuple[str, int], bytes | None] = {}
+class Preview(NamedTuple):
+    render: bytes | None
+    job: SlicedJob | None
 
 
-def render(name: str) -> bytes | None:
+_previews: dict[tuple[str, int], Preview] = {}
+
+
+def preview(name: str) -> Preview:
     """Kept per name and size, since reading it means downloading the whole job."""
     with connection() as ftps:
         ftps.voidcmd("TYPE I")
         key = name, ftps.size(f"/{name}")
-    if key not in _renders:
-        _renders[key] = read_render(download(name))
-    return _renders[key]
+    if key not in _previews:
+        content = download(name)
+        try:
+            job = read_job(content)
+        except NotSliced:
+            job = None
+        _previews[key] = Preview(read_render(content), job)
+    return _previews[key]
 
 
 def upload(name: str, content: bytes) -> None:

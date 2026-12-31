@@ -165,6 +165,42 @@ class Move(BaseModel):
         )
 
 
+class Spot(StrEnum):
+    LOW = "low"
+    MIDDLE = "middle"
+    HIGH = "high"
+
+
+# The 256 mm bed, kept 30 mm in from its sides to clear the frame and the filament cutter.
+SPOT_MILLIMETRES = {Spot.LOW: 30, Spot.MIDDLE: 128, Spot.HIGH: 226}
+
+
+class GoTo(BaseModel):
+    """A corner, edge or the centre of the bed. Low is left and front."""
+
+    kind: Literal["go_to"]
+    x: Spot
+    y: Spot
+
+    def allowed(self, state: State) -> bool:
+        return state in READY
+
+    def message(self) -> dict:
+        # The bed drops first, and X and Y are homed so that absolute positions are true.
+        return gcode(
+            "M211 S",
+            "M211 X1 Y1 Z1",
+            "M1002 push_ref_mode",
+            "G91",
+            "G1 Z5 F600",
+            "G28 X",
+            "G90",
+            f"G1 X{SPOT_MILLIMETRES[self.x]} Y{SPOT_MILLIMETRES[self.y]} F6000",
+            "M1002 pop_ref_mode",
+            "M211 R",
+        )
+
+
 class LoadFilament(BaseModel):
     kind: Literal["load"]
     slot: Annotated[int, Field(ge=1, le=4)]
@@ -207,6 +243,7 @@ Command = Annotated[
     | FanSpeed
     | Home
     | Move
+    | GoTo
     | LoadFilament
     | UnloadFilament,
     Field(discriminator="kind"),

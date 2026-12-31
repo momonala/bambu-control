@@ -10,6 +10,7 @@ from src import env
 from src import files
 from src.app import create_app
 from src.history import History
+from src.job import read_job
 from src.job import read_render
 from src.link import PrinterLink
 from src.push import Tokens
@@ -93,6 +94,7 @@ def test_requests_without_the_token_are_refused(monkeypatch, tmp_path):
     [
         {"kind": "home"},
         {"kind": "move", "axis": "Z", "millimetres": 10},
+        {"kind": "go_to", "x": "low", "y": "high"},
         {"kind": "nozzle_temperature", "celsius": 0},
     ],
 )
@@ -267,3 +269,13 @@ def test_a_render_is_neutral_shading_cut_to_the_model():
     render = Image.open(io.BytesIO(read_render(content.getvalue())))
 
     assert (render.size, render.getpixel((0, 0)), render.getpixel((0, 3))) == ((4, 4), (127, 255), (255, 255))
+
+
+def test_a_job_reports_its_print_time_and_filament_weight(monkeypatch, tmp_path):
+    job = read_job(sliced())
+    monkeypatch.setattr(files, "preview", lambda name: files.Preview(None, job))
+    web, _ = client(monkeypatch, tmp_path, State.IDLE)
+
+    answer = web.get("/api/files/shim.gcode.3mf/estimate", headers=AUTH)
+
+    assert answer.json == {"minutes": job.minutes, "grams": sum(used.grams for used in job.filaments)}

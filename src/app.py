@@ -129,10 +129,17 @@ def create_app(
 
     @app.get("/api/files/<name>/render")
     def job_render(name: str):
-        picture = files.render(JOB_NAME.validate_python(name))
+        picture = files.preview(JOB_NAME.validate_python(name)).render
         if picture is None:
             return refuse("No render", 404)
         return Response(picture, mimetype="image/png")
+
+    @app.get("/api/files/<name>/estimate")
+    def job_estimate(name: str):
+        job = files.preview(JOB_NAME.validate_python(name)).job
+        if job is None:
+            return refuse("Not a sliced job", 404)
+        return jsonify(minutes=job.minutes, grams=sum(filament.grams for filament in job.filaments))
 
     @app.post("/api/print")
     def reprint():
