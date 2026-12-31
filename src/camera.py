@@ -35,8 +35,9 @@ def ffmpeg_command() -> list[str]:
         "tcp",
         "-timeout",
         str(STALL_MICROSECONDS),
-        "-tls_verify",
-        "0",
+        # The printer's own timestamps stall the fps filter before it emits a frame.
+        "-use_wallclock_as_timestamps",
+        "1",
         "-i",
         source,
         "-vf",
