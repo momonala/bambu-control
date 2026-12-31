@@ -1,0 +1,222 @@
+import json
+from concurrent.futures import Executor
+
+import pytest
+
+from src import env
+from src import files
+from src.app import create_app
+from src.history import History
+from src.link import PrinterLink
+from src.push import Tokens
+from src.status import Spool
+from src.status import State
+from src.status import Status
+from src.status import error_codes
+from src.status import merge
+from src.status import summarise
+from src.watcher import Watcher
+from tests.test_checks import sliced
+
+AUTH = {"Authorization": "Bearer secret"}
+
+
+class FakeLink:
+    def __init__(self, status: Status):
+        self.status = status
+        self.sent: list[dict] = []
+        self.modules: list[dict] = []
+
+    def send(self, message: dict) -> bool:
+        self.sent.append(message)
+        return True
+
+
+class Immediately(Executor):
+    def submit(self, fn, /, *args, **kwargs):
+        fn(*args, **kwargs)
+
+
+class FakeApple:
+    def __init__(self):
+        self.calls: list[tuple] = []
+
+    def alert(self, title, body):
+        self.calls.append(("alert", title, body))
+
+    def start_activity(self, state, title):
+        self.calls.append(("start", state["job"]))
+
+    def update_activity(self, state, *, urgent):
+        self.calls.append(("update", state["percent"], urgent))
+
+    def end_activity(self, state):
+        self.calls.append(("end", state["state"]))
+
+
+class FakeCodes:
+    def describe(self, code):
+        return "Nozzle mismatch"
+
+
+def client(monkeypatch, tmp_path, state: State):
+    monkeypatch.setattr(env, "HUB_TOKEN", "secret")
+    link = FakeLink(Status(state=state))
+    app = create_app(link, History(tmp_path / "db"), FakeCodes(), Tokens(tmp_path / "tokens"), camera=None)
+    return app.test_client(), link
+
+
+def test_changed_fields_merge_into_the_full_report():
+    full = {"gcode_state": "RUNNING", "mc_percent": 10, "ams": {"tray_now": "1", "version": 1}}
+    merged = merge(full, {"mc_percent": 11, "ams": {"version": 2}})
+    status = summarise(merged)
+    assert (status.state, status.percent, status.active_slot) == (State.PRINTING, 11, 2)
+
+
+def test_error_codes_are_written_as_bambu_writes_them():
+    report = {"print_error": 83918908, "hms": [{"attr": 0x05000200, "code": 0x00030012}]}
+    assert error_codes(report) == ["0500-803C", "0500-0200-0003-0012"]
+
+
+def test_requests_without_the_token_are_refused(monkeypatch, tmp_path):
+    web, link = client(monkeypatch, tmp_path, State.PRINTING)
+    assert web.post("/api/command", json={"kind": "stop"}).status_code == 401
+    assert link.sent == []
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        {"kind": "home"},
+        {"kind": "move", "axis": "Z", "millimetres": 10},
+        {"kind": "nozzle_temperature", "celsius": 0},
+    ],
+)
+def test_a_running_print_cannot_be_disturbed(monkeypatch, tmp_path, command):
+    web, link = client(monkeypatch, tmp_path, State.PRINTING)
+    assert web.post("/api/command", json=command, headers=AUTH).status_code == 409
+    assert link.sent == []
+
+
+@pytest.mark.parametrize(
+    "command",
+    [{"kind": "gcode", "line": "M112"}, {"kind": "nozzle_temperature", "celsius": 400}],
+)
+def test_anything_outside_the_fixed_list_is_refused(monkeypatch, tmp_path, command):
+    web, link = client(monkeypatch, tmp_path, State.IDLE)
+    assert web.post("/api/command", json=command, headers=AUTH).status_code == 400
+    assert link.sent == []
+
+
+def test_stop_reaches_the_printer(monkeypatch, tmp_path):
+    web, link = client(monkeypatch, tmp_path, State.PAUSED)
+    assert web.post("/api/command", json={"kind": "stop"}, headers=AUTH).status_code == 200
+    assert link.sent[0]["print"]["command"] == "stop"
+
+
+def test_a_print_is_followed_from_start_to_a_paused_error_to_the_end(tmp_path):
+    apple = FakeApple()
+    history = History(tmp_path / "db")
+    watch = Watcher(history, apple, FakeCodes(), Immediately(), tmp_path / "seen.json")
+    idle = Status(state=State.IDLE)
+    printing = Status(state=State.PRINTING, job="shim")
+    paused = printing.model_copy(update={"state": State.PAUSED, "error_codes": ["0500-803C"]})
+
+    watch(idle, printing)
+    watch(printing, paused)
+    watch(paused, printing.model_copy(update={"state": State.FINISHED}))
+
+    assert apple.calls == [
+        ("start", "shim"),
+        ("alert", "Print paused", "Nozzle mismatch (0500-803C)"),
+        ("update", 0, True),
+        ("alert", "Print finished", "shim"),
+        ("end", "finished"),
+    ]
+    assert [(job["name"], job["result"]) for job in history.jobs()] == [("shim", "finished")]
+
+
+def test_reconnecting_does_not_announce_old_news(tmp_path):
+    apple = FakeApple()
+    seen = tmp_path / "seen.json"
+    Watcher(History(tmp_path / "db"), apple, FakeCodes(), Immediately(), seen)(
+        Status(), Status(state=State.FINISHED, job="shim")
+    )
+    assert apple.calls == []
+
+
+def test_only_hex_push_tokens_are_stored(tmp_path):
+    tokens = Tokens(tmp_path / "tokens.json")
+    with pytest.raises(ValueError):
+        tokens.save("device", "../../x")
+    tokens.save("device", "ab12")
+    assert json.loads((tmp_path / "tokens.json").read_text()) == {"device": "ab12"}
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+def test_a_print_that_ends_while_the_printer_is_away_is_still_announced(tmp_path, restarted):
+    apple = FakeApple()
+    history = History(tmp_path / "db")
+    seen = tmp_path / "seen.json"
+    watch = Watcher(history, apple, FakeCodes(), Immediately(), seen)
+    watch(Status(state=State.IDLE), Status(state=State.PRINTING, job="shim"))
+    if restarted:
+        watch = Watcher(history, apple, FakeCodes(), Immediately(), seen)
+
+    watch(Status(), Status(state=State.FINISHED, job="shim"))
+
+    assert apple.calls[1:] == [("alert", "Print finished", "shim"), ("end", "finished")]
+
+
+def test_an_alert_names_the_new_error_not_the_old_one(tmp_path):
+    apple = FakeApple()
+    watch = Watcher(History(tmp_path / "db"), apple, FakeCodes(), Immediately(), tmp_path / "s")
+    old = Status(state=State.IDLE, error_codes=["0300-0001"])
+    both = Status(state=State.IDLE, error_codes=["0300-0001", "0500-803C"])
+
+    watch(old, both)
+
+    assert apple.calls == [("alert", "Printer error", "Nozzle mismatch (0500-803C)")]
+
+
+def test_an_unknown_printer_state_unlocks_nothing():
+    assert summarise({"gcode_state": "INIT"}).state == State.OFFLINE
+
+
+def test_empty_trays_are_left_out_and_clear_filament_has_no_colour():
+    trays = [{"id": "0"}, {"id": "1", "tray_type": "PETG", "tray_color": "00000000"}]
+
+    spools = summarise({"gcode_state": "IDLE", "ams": {"ams": [{"tray": trays}]}}).spools
+
+    assert [(spool.slot, spool.color) for spool in spools] == [(2, "")]
+
+
+def test_a_silent_printer_is_asked_for_a_full_report(monkeypatch):
+    link = PrinterLink(lambda previous, status: None)
+    sent = []
+    monkeypatch.setattr(link, "send", sent.append)
+    monkeypatch.setattr(link, "_watch_silence", lambda: None)
+
+    link._silent()
+
+    assert sent[0]["pushing"]["command"] == "pushall"
+
+
+@pytest.mark.parametrize(("material", "code", "started"), [("PLA", 200, 1), ("PETG", 409, 0)])
+def test_reprinting_from_the_app_is_checked_too(monkeypatch, tmp_path, material, code, started):
+    web, link = client(monkeypatch, tmp_path, State.IDLE)
+    spool = Spool(slot=2, material="PLA", product="", color="", remaining=None)
+    link.status = Status(state=State.IDLE, usb_drive=True, nozzle_diameter=0.8, spools=[spool])
+    monkeypatch.setattr(files, "download", lambda name: sliced(material=material))
+
+    response = web.post("/api/print", json={"name": "shim.gcode.3mf", "slot": 2}, headers=AUTH)
+
+    assert (response.status_code, len(link.sent)) == (code, started)
+
+
+@pytest.mark.parametrize(
+    ("report", "celsius"),
+    [({"device": {"ctc": {"info": {"temp": (45 << 16) | 31}}}}, 31), ({"chamber_temper": 29}, 29), ({}, 0)],
+)
+def test_the_chamber_temperature_is_read_from_either_place(report, celsius):
+    assert summarise({"gcode_state": "IDLE"} | report).chamber == celsius
