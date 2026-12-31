@@ -45,8 +45,12 @@ class TokenUpload(BaseModel):
     token: str
 
 
+JobName = Annotated[str, Field(pattern=r"^[^/\\\r\n]+\.gcode\.3mf$")]
+JOB_NAME = TypeAdapter(JobName)
+
+
 class Reprint(BaseModel):
-    name: Annotated[str, Field(pattern=r"^[^/\\\r\n]+\.gcode\.3mf$")]
+    name: JobName
     slot: Annotated[int, Field(ge=1, le=4)]
 
 
@@ -122,6 +126,13 @@ def create_app(
     @app.get("/api/files")
     def job_files():
         return jsonify(files=files.list_jobs())
+
+    @app.get("/api/files/<name>/render")
+    def job_render(name: str):
+        picture = files.render(JOB_NAME.validate_python(name))
+        if picture is None:
+            return refuse("No render", 404)
+        return Response(picture, mimetype="image/png")
 
     @app.post("/api/print")
     def reprint():

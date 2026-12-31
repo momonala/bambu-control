@@ -7,6 +7,9 @@ import re
 import xml.etree.ElementTree as ET
 import zipfile
 
+from PIL import Image
+from PIL import ImageChops
+from PIL import UnidentifiedImageError
 from pydantic import BaseModel
 
 PLATE_GCODE = re.compile(r"Metadata/plate_(\d+)\.gcode")
@@ -39,6 +42,22 @@ class SlicedJob(BaseModel):
 
 class NotSliced(ValueError):
     pass
+
+
+def read_render(content: bytes) -> bytes | None:
+    """The slicer's picture of the plate as neutral shading, for the app to tint with a filament colour."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            picture = Image.open(io.BytesIO(archive.read("Metadata/plate_1.png"))).convert("RGBA")
+    except (zipfile.BadZipFile, KeyError, UnidentifiedImageError):
+        return None
+    red, green, blue, alpha = picture.split()
+    shade = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    brightest = shade.getextrema()[1] or 255
+    shade = shade.point(lambda value: min(255, value * 255 // brightest))
+    render = io.BytesIO()
+    Image.merge("LA", (shade, alpha)).crop(alpha.getbbox()).save(render, "PNG")
+    return render.getvalue()
 
 
 def read_job(content: bytes) -> SlicedJob:

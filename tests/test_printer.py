@@ -1,12 +1,16 @@
+import io
 import json
+import zipfile
 from concurrent.futures import Executor
 
 import pytest
+from PIL import Image
 
 from src import env
 from src import files
 from src.app import create_app
 from src.history import History
+from src.job import read_render
 from src.link import PrinterLink
 from src.push import Tokens
 from src.status import Spool
@@ -220,3 +224,46 @@ def test_reprinting_from_the_app_is_checked_too(monkeypatch, tmp_path, material,
 )
 def test_the_chamber_temperature_is_read_from_either_place(report, celsius):
     assert summarise({"gcode_state": "IDLE"} | report).chamber == celsius
+
+
+@pytest.mark.parametrize(
+    ("report", "state"),
+    [
+        ({"fail_reason": "50348044", "print_error": 0}, State.CANCELLED),
+        ({"print_error": 50348044}, State.CANCELLED),
+        ({"fail_reason": "0"}, State.FAILED),
+    ],
+)
+def test_a_cancelled_print_is_not_a_failure(report, state):
+    status = summarise({"gcode_state": "FAILED"} | report)
+
+    assert (status.state, status.error_codes) == (state, [])
+
+
+def test_a_cancel_reason_that_arrives_late_corrects_the_job(tmp_path):
+    apple = FakeApple()
+    history = History(tmp_path / "db")
+    watch = Watcher(history, apple, FakeCodes(), Immediately(), tmp_path / "seen.json")
+    printing = Status(state=State.PRINTING, job="shim")
+    failed = Status(state=State.FAILED, job="shim")
+    watch(Status(state=State.IDLE), printing)
+    watch(printing, failed)
+
+    watch(failed, failed.model_copy(update={"state": State.CANCELLED}))
+
+    assert [job["result"] for job in history.jobs()] == ["cancelled"]
+
+
+def test_a_render_is_neutral_shading_cut_to_the_model():
+    picture = Image.new("RGBA", (8, 8))
+    picture.paste((0, 100, 40, 255), (2, 2, 6, 4))
+    picture.paste((0, 200, 80, 255), (2, 4, 6, 6))
+    content = io.BytesIO()
+    with zipfile.ZipFile(content, "w") as archive:
+        png = io.BytesIO()
+        picture.save(png, "PNG")
+        archive.writestr("Metadata/plate_1.png", png.getvalue())
+
+    render = Image.open(io.BytesIO(read_render(content.getvalue())))
+
+    assert (render.size, render.getpixel((0, 0)), render.getpixel((0, 3))) == ((4, 4), (127, 255), (255, 255))

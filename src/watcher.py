@@ -9,6 +9,7 @@ from src.error_codes import ErrorCodes
 from src.history import History
 from src.push import Apple
 from src.status import ACTIVE
+from src.status import READY
 from src.status import State
 from src.status import Status
 
@@ -59,8 +60,10 @@ class Watcher:
         problem = self._problem(new_codes or status.error_codes)
         if status.state in ACTIVE:
             self.history.job_started(status.job)
-        elif status.state in {State.FINISHED, State.FAILED, State.IDLE}:
+        elif status.state in READY:
             self.history.job_ended(status.state)
+        if status.state == State.CANCELLED and previous.state == State.FAILED:
+            self.history.job_cancelled(status.job)
         # Nothing to compare with on the very first run.
         if previous.state == State.OFFLINE:
             return

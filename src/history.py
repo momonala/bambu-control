@@ -47,6 +47,14 @@ class History:
     def job_ended(self, result: str) -> None:
         self._write("UPDATE jobs SET ended = ?, result = ? WHERE ended IS NULL", int(time.time()), result)
 
+    def job_cancelled(self, name: str) -> None:
+        """The reason can arrive after the job has already ended as failed."""
+        self._write(
+            "UPDATE jobs SET result = 'cancelled' WHERE result = 'failed'"
+            " AND id = (SELECT MAX(id) FROM jobs WHERE name = ?)",
+            name,
+        )
+
     def error(self, code: str, job: str) -> None:
         self._write("INSERT INTO errors (code, at, job) VALUES (?, ?, ?)", code, int(time.time()), job)
 

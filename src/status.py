@@ -13,9 +13,10 @@ class State(StrEnum):
     PAUSED = "paused"
     FINISHED = "finished"
     FAILED = "failed"
+    CANCELLED = "cancelled"
 
 
-READY = {State.IDLE, State.FINISHED, State.FAILED}
+READY = {State.IDLE, State.FINISHED, State.FAILED, State.CANCELLED}
 ACTIVE = {State.PREPARING, State.PRINTING, State.PAUSED}
 
 GCODE_STATES = {
@@ -27,6 +28,9 @@ GCODE_STATES = {
     "FINISH": State.FINISHED,
     "FAILED": State.FAILED,
 }
+
+# "The task was canceled" and "Job was cancelled": the printer calls both a failure.
+CANCEL_CODES = {0x0300400C, 0x0500400E}
 
 
 class Spool(BaseModel):
@@ -86,12 +90,18 @@ def format_code(number: int) -> str:
 
 def error_codes(report: dict) -> list[str]:
     codes = []
-    if report.get("print_error"):
+    if report.get("print_error") and report["print_error"] not in CANCEL_CODES:
         codes.append(format_code(report["print_error"]))
     for entry in report.get("hms", []):
         digits = f"{entry['attr']:08X}{entry['code']:08X}"
         codes.append("-".join(digits[start : start + 4] for start in range(0, 16, 4)))
     return codes
+
+
+def printer_state(report: dict) -> State:
+    state = GCODE_STATES.get(report.get("gcode_state"), State.OFFLINE)
+    reasons = {int(report.get("fail_reason") or 0), report.get("print_error")}
+    return State.CANCELLED if state == State.FAILED and reasons & CANCEL_CODES else state
 
 
 def fan_percent(value: str | int | None) -> int:
@@ -137,7 +147,7 @@ def summarise(report: dict) -> Status:
     current = int(ams.get("tray_now", 255))
     lights = {light["node"]: light["mode"] for light in report.get("lights_report", [])}
     return Status(
-        state=GCODE_STATES.get(report.get("gcode_state"), State.OFFLINE),
+        state=printer_state(report),
         job=report.get("subtask_name", ""),
         percent=report.get("mc_percent", 0),
         layer=report.get("layer_num", 0),

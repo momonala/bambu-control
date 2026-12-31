@@ -56,5 +56,6 @@ Every request needs `Authorization: Bearer $HUB_TOKEN`.
 | `GET /api/diagnostics` | Errors, job history, temperatures, firmware |
 | `POST /api/command` | One of the commands in `src/commands.py`; refused when unsafe in the current state |
 | `GET /api/files`, `POST /api/print` | Sliced jobs on the USB drive, and printing one again |
+| `GET /api/files/<name>/render` | The slicer's picture of a job, as neutral shading |
 | `GET /api/camera` | The newest camera frame |
 | `POST /api/push-token` | Hub's device and Live Activity tokens |

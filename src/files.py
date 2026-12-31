@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from src import env
 from src.commands import print_message
 from src.job import SlicedJob
+from src.job import read_render
 
 FTPS_PORT = 990
 FTPS_TIMEOUT_SECONDS = 30
@@ -57,6 +58,19 @@ def download(name: str) -> bytes:
     with connection() as ftps:
         ftps.retrbinary(f"RETR /{name}", content.write)
     return content.getvalue()
+
+
+_renders: dict[tuple[str, int], bytes | None] = {}
+
+
+def render(name: str) -> bytes | None:
+    """Kept per name and size, since reading it means downloading the whole job."""
+    with connection() as ftps:
+        ftps.voidcmd("TYPE I")
+        key = name, ftps.size(f"/{name}")
+    if key not in _renders:
+        _renders[key] = read_render(download(name))
+    return _renders[key]
 
 
 def upload(name: str, content: bytes) -> None:
