@@ -2,6 +2,7 @@
 
 import logging
 import subprocess
+import tempfile
 import threading
 import time
 
@@ -69,14 +70,21 @@ class Camera:
             return self.latest
 
     def _stream(self) -> None:
+        with tempfile.TemporaryFile() as errors:
+            self._read_frames(errors)
+
+    def _read_frames(self, errors) -> None:
         process = None
         try:
-            process = subprocess.Popen(ffmpeg_command(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            process = subprocess.Popen(ffmpeg_command(), stdout=subprocess.PIPE, stderr=errors)
             buffer = b""
             while time.monotonic() - self.wanted_at < IDLE_SECONDS:
                 chunk = process.stdout.read1(65536)
                 if not chunk:
-                    logger.warning("Camera stream ended; is LAN live view on at the printer?")
+                    process.wait()
+                    errors.seek(0)
+                    reason = errors.read().decode(errors="replace").replace(env.PRINTER_ACCESS_CODE, "***")
+                    logger.warning("Camera stream ended: %s", reason.strip()[-500:])
                     break
                 frames, buffer = split_frames(buffer + chunk)
                 if frames:

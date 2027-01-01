@@ -6,6 +6,7 @@ from concurrent.futures import Executor
 import pytest
 from PIL import Image
 
+from src import camera
 from src import env
 from src import files
 from src.app import create_app
@@ -279,3 +280,14 @@ def test_a_job_reports_its_print_time_and_filament_weight(monkeypatch, tmp_path)
     answer = web.get("/api/files/shim.gcode.3mf/estimate", headers=AUTH)
 
     assert answer.json == {"minutes": job.minutes, "grams": sum(used.grams for used in job.filaments)}
+
+
+def test_a_failed_camera_logs_ffmpegs_reason_without_the_access_code(monkeypatch, caplog):
+    monkeypatch.setattr(env, "PRINTER_ACCESS_CODE", "s3cret")
+    failing = ["sh", "-c", "echo 'cannot open bblp:s3cret@printer' >&2; exit 1"]
+    monkeypatch.setattr(camera, "ffmpeg_command", lambda: failing)
+
+    assert camera.Camera().frame() is None
+
+    assert "cannot open bblp:***@printer" in caplog.text
+    assert "s3cret" not in caplog.text
