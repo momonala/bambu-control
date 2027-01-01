@@ -9,6 +9,7 @@ from collections.abc import Callable
 import paho.mqtt.client as mqtt
 
 from src import env
+from src.status import ACTIVE
 from src.status import Status
 from src.status import merge
 from src.status import summarise
@@ -28,6 +29,7 @@ class PrinterLink:
         self.version = 0
         self.modules: list[dict] = []
         self.rejection = ""
+        self.job_answered = False
         self.changed = threading.Condition()
         self.silence: threading.Timer | None = None
         self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
@@ -48,6 +50,16 @@ class PrinterLink:
     def send(self, message: dict) -> bool:
         info = self.client.publish(f"device/{env.PRINTER_SERIAL}/request", json.dumps(message))
         return info.rc == mqtt.MQTT_ERR_SUCCESS
+
+    def start_job(self, message: dict) -> bool:
+        with self.changed:
+            self.job_answered, self.rejection = False, ""
+        return self.send(message)
+
+    def wait_for_job_start(self, timeout: float) -> bool:
+        """False if the printer neither answers the job nor gets busy."""
+        with self.changed:
+            return self.changed.wait_for(lambda: self.job_answered or self.status.state in ACTIVE, timeout)
 
     def wait_for_change(self, seen_version: int, timeout: float) -> tuple[int, Status]:
         with self.changed:
@@ -74,14 +86,21 @@ class PrinterLink:
         if "module" in payload.get("info", {}):
             self.modules = payload["info"]["module"]
         update = payload.get("print")
-        if update and update.get("command") == "project_file" and update.get("result", "").lower() == "fail":
-            self.rejection = update.get("reason") or "no reason given"
+        if update and update.get("command") == "project_file" and "result" in update:
+            self._answer_job(update)
         if not update or update.get("command") != "push_status":
             return
         self.report = merge(self.report, update)
         if "gcode_state" in self.report:
             self._publish(summarise(self.report))
             self._watch_silence()
+
+    def _answer_job(self, answer: dict) -> None:
+        with self.changed:
+            if answer["result"].lower() == "fail":
+                self.rejection = answer.get("reason") or "no reason given"
+            self.job_answered = True
+            self.changed.notify_all()
 
     def _watch_silence(self) -> None:
         if self.silence:

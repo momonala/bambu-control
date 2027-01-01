@@ -2,6 +2,7 @@ import io
 import json
 import zipfile
 from concurrent.futures import Executor
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -32,10 +33,17 @@ class FakeLink:
         self.status = status
         self.sent: list[dict] = []
         self.modules: list[dict] = []
+        self.rejection = ""
+        self.answers = True
 
     def send(self, message: dict) -> bool:
         self.sent.append(message)
         return True
+
+    start_job = send
+
+    def wait_for_job_start(self, timeout: float) -> bool:
+        return self.answers
 
 
 class Immediately(Executor):
@@ -219,6 +227,40 @@ def test_reprinting_from_the_app_is_checked_too(monkeypatch, tmp_path, material,
     response = web.post("/api/print", json={"name": "shim.gcode.3mf", "slot": 2}, headers=AUTH)
 
     assert (response.status_code, len(link.sent)) == (code, started)
+
+
+@pytest.mark.parametrize(
+    ("rejection", "answers", "code", "error"),
+    [
+        ("bad file", True, 409, "Printer refused the job: bad file"),
+        ("", False, 504, "Printer did not answer"),
+    ],
+)
+def test_a_reprint_the_printer_does_not_take_is_an_error(
+    monkeypatch, tmp_path, rejection, answers, code, error
+):
+    web, link = client(monkeypatch, tmp_path, State.IDLE)
+    spool = Spool(slot=2, material="PLA", product="", color="", remaining=None)
+    link.status = Status(state=State.IDLE, usb_drive=True, nozzle_diameter=0.8, spools=[spool])
+    link.rejection, link.answers = rejection, answers
+    monkeypatch.setattr(files, "download", lambda name: sliced())
+
+    response = web.post("/api/print", json={"name": "shim.gcode.3mf", "slot": 2}, headers=AUTH)
+
+    assert (response.status_code, response.json["error"]) == (code, error)
+
+
+@pytest.mark.parametrize(("result", "rejection"), [("FAIL", "bad file"), ("success", "")])
+def test_the_printers_answer_to_a_job_ends_the_wait(monkeypatch, result, rejection):
+    link = PrinterLink(lambda previous, status: None)
+    monkeypatch.setattr(link, "send", lambda message: True)
+    answer = {"print": {"command": "project_file", "result": result, "reason": "bad file"}}
+    link.start_job({})
+    assert not link.wait_for_job_start(0)
+
+    link._received(None, None, SimpleNamespace(payload=json.dumps(answer)))
+
+    assert (link.wait_for_job_start(0), link.rejection) == (True, rejection)
 
 
 @pytest.mark.parametrize(

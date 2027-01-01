@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 KEEPALIVE_SECONDS = 20
 SAMPLE_WINDOW_SECONDS = 30 * 60
+JOB_ANSWER_SECONDS = 30
 COMMAND = TypeAdapter(Command)
 
 
@@ -152,8 +153,12 @@ def create_app(
             return refuse("Not a sliced job", 400)
         if blocked := blockers(check(job, link.status, wanted.slot)):
             return refuse(blocked[0], 409)
-        if not link.send(files.start_message(wanted.name, wanted.slot, job)):
+        if not link.start_job(files.start_message(wanted.name, wanted.slot, job)):
             return refuse("Printer is offline", 503)
+        if not link.wait_for_job_start(JOB_ANSWER_SECONDS):
+            return refuse("Printer did not answer", 504)
+        if link.rejection:
+            return refuse(f"Printer refused the job: {link.rejection}", 409)
         return jsonify(ok=True)
 
     @app.post("/api/push-token")
