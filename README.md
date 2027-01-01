@@ -9,7 +9,7 @@ Bambu's cloud and the Handy app do not work in this mode.
 ## Command line
 
 Runs on a Mac on the printer's network, with Bambu Studio installed for slicing. It reads the
-`bambu-p2s-*` Keychain items.
+`bambu-p2s-host`, `bambu-p2s-serial` and `bambu-p2s-access-code` Keychain items.
 
 ```bash
 uv run bambu-control status
@@ -21,9 +21,14 @@ uv run bambu-control print job.gcode.3mf --slot 2 # checks, asks, uploads, waits
 A print is refused if the printer is busy, has no USB drive, or the job is for another printer or
 nozzle, has more than one plate or filament, is damaged, reaches off the plate, or doesn't match the
 slot's material. Low filament, an unusual plate or temperature, active errors and walls thinner than
-the nozzle only warn. Reprinting from the app applies the same checks, apart from wall thickness.
+the nozzle only warn. Reprinting from the app refuses for the same reasons, but shows no warnings.
+
+Sliced files go to `data/sliced/`. `slice` takes `--filament`, `--process` and `--bed` to override the
+profiles it picks.
 
 ## Setup on the Pi
+
+Runs as `projects_bambu-control` on port 5020.
 
 ```bash
 sudo apt install ffmpeg
@@ -39,6 +44,9 @@ Reserve the printer's IP address in the router.
 | `PRINTER_HOST`, `PRINTER_SERIAL`, `PRINTER_ACCESS_CODE` | The Mac's Keychain has them as `bambu-p2s-*` |
 | `HUB_TOKEN` | Hub's Cloudflare Access client secret |
 | `APNS_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID` | As in inspector-detector |
+
+Pushes go to Apple's sandbox host because Hub is development-signed; a TestFlight build needs
+`APNS_HOST` in `src/push.py` changed. Job history and push tokens are in `data/`.
 
 ## Test
 
@@ -57,5 +65,6 @@ Every request needs `Authorization: Bearer $HUB_TOKEN`.
 | `POST /api/command` | One of the commands in `src/commands.py`; refused when unsafe in the current state |
 | `GET /api/files`, `POST /api/print` | Sliced jobs on the USB drive, and printing one again |
 | `GET /api/files/<name>/render` | The slicer's picture of a job, as neutral shading |
+| `GET /api/files/<name>/estimate` | A job's print time and filament weight |
 | `GET /api/camera` | The newest camera frame |
 | `POST /api/push-token` | Hub's device and Live Activity tokens |
