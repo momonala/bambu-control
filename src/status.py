@@ -100,6 +100,9 @@ def error_codes(report: dict) -> list[str]:
 
 def printer_state(report: dict) -> State:
     state = GCODE_STATES.get(report.get("gcode_state"), State.OFFLINE)
+    # The P2S reports RUNNING while it heats and levels, before the first layer.
+    if state == State.PRINTING and not report.get("layer_num"):
+        return State.PREPARING
     reasons = {int(report.get("fail_reason") or 0), report.get("print_error")}
     return State.CANCELLED if state == State.FAILED and reasons & CANCEL_CODES else state
 

@@ -81,10 +81,21 @@ def client(monkeypatch, tmp_path, state: State):
 
 
 def test_changed_fields_merge_into_the_full_report():
-    full = {"gcode_state": "RUNNING", "mc_percent": 10, "ams": {"tray_now": "1", "version": 1}}
+    full = {
+        "gcode_state": "RUNNING",
+        "layer_num": 1,
+        "mc_percent": 10,
+        "ams": {"tray_now": "1", "version": 1},
+    }
     merged = merge(full, {"mc_percent": 11, "ams": {"version": 2}})
     status = summarise(merged)
     assert (status.state, status.percent, status.active_slot) == (State.PRINTING, 11, 2)
+
+
+@pytest.mark.parametrize(("layer", "state"), [(0, State.PREPARING), (1, State.PRINTING)])
+def test_a_running_job_is_preparing_until_its_first_layer(layer: int, state: State):
+    report = {"gcode_state": "RUNNING", "layer_num": layer, "total_layer_num": 12, "mc_percent": 6}
+    assert summarise(report).state == state
 
 
 def test_error_codes_are_written_as_bambu_writes_them():

@@ -183,6 +183,8 @@ def create_app(
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s:%(levelname)s: %(message)s")
     logging.getLogger("werkzeug").setLevel(logging.WARNING)
+    # httpx logs full URLs at INFO, and Apple's contain the phone's push token.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     history = History(env.DATA_DIR / "bambu-control.db")
     codes = ErrorCodes()
     tokens = Tokens(env.DATA_DIR / "push_tokens.json")
