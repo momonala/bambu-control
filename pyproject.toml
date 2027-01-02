@@ -26,7 +26,6 @@ dependencies = [
 [project.scripts]
 app = "src.app:main"
 bambu-control = "src.cli:main"
-config = "src.config:main"
 
 [build-system]
 requires = ["hatchling"]
