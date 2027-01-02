@@ -30,10 +30,11 @@ profiles it picks.
 
 Runs as `projects_bambu-control` on port 5020.
 
+Fill in `.env` from `.env.example` on the Mac, then run from there:
+
 ```bash
-sudo apt install ffmpeg
-cp .env.example .env    # fill in, see below
-bash install/install.sh
+deploy secrets push
+deploy install    # also installs ffmpeg
 ```
 
 In Cloudflare Access, allow Hub's service token on `bambu-control.mnalavadi.org` with a "Service Auth" policy.

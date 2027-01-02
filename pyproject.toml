@@ -38,6 +38,14 @@ packages = ["src"]
 [tool.config]
 flask_port = 5020
 
+[tool.deploy]
+apt = ["ffmpeg"]
+
+[tool.deploy.services.main]
+run = "app"
+port = "flask_port"
+hostname = "bambu-control"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
