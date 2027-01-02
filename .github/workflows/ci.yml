@@ -1,0 +1,9 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  python:
+    uses: momonala/workflows/.github/workflows/python.yml@main
