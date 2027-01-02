@@ -28,7 +28,7 @@ profiles it picks.
 
 ## Setup on the Pi
 
-Runs as `projects_bambu-control` on port 5020.
+Runs as `projects_bambu-control` on port 5020. It listens on `0.0.0.0` on purpose, so it can be opened over the home Wi-Fi without the login.
 
 Fill in `.env` from `.env.example` on the Mac, then run from there:
 
