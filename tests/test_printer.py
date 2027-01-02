@@ -4,12 +4,14 @@ import zipfile
 from concurrent.futures import Executor
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from PIL import Image
 
 from src import camera
 from src import env
 from src import files
+from src import push
 from src.app import create_app
 from src.history import History
 from src.job import read_job
@@ -177,6 +179,21 @@ def test_only_hex_push_tokens_are_stored(tmp_path):
         tokens.save("device", "../../x")
     tokens.save("device", "ab12")
     assert json.loads((tmp_path / "tokens.json").read_text()) == {"device": "ab12"}
+
+
+def test_alerts_let_hub_show_the_apps_logo(tmp_path, monkeypatch):
+    monkeypatch.setattr(push, "_provider_token", lambda issued_at: "token")
+    sent = []
+
+    def accept(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(200)
+
+    tokens = Tokens(tmp_path / "tokens.json")
+    tokens.save("device", "ab12")
+    push.Apple(tokens, httpx.MockTransport(accept)).alert("Print finished", "shim")
+
+    assert [(payload["app"], payload["aps"]["mutable-content"]) for payload in sent] == [("bambu-control", 1)]
 
 
 @pytest.mark.parametrize("restarted", [False, True])

@@ -67,6 +67,7 @@ class Apple:
             "alert": {"title": title, "body": body},
             "sound": "default",
             "interruption-level": "time-sensitive",
+            "mutable-content": 1,
         }
         self._post(TokenKind.DEVICE, "alert", HUB_BUNDLE_ID, {"aps": aps, "app": APP_ID}, urgent=True)
 
